@@ -2,6 +2,7 @@ import { Injectable, Injector, effect, inject, signal, untracked } from '@angula
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Drink } from '../models/drink.model';
 import { Connectivity } from '../platform/connectivity';
+import { TOAST_VISIBLE_MS } from '../platform/toaster';
 import { DrinksStore } from '../state/drinks-store';
 import { META_KEYS, SoberishDb } from '../storage/soberish-db';
 import { AuthStore } from '../supabase/auth-store';
@@ -12,6 +13,24 @@ export type SyncState = 'off' | 'idle' | 'syncing' | 'error';
 
 const RETRY_MS = 60_000;
 const DEBOUNCE_MS = 1_500;
+/**
+ * How long a fresh tombstone waits before it is pushed. A pushed tombstone is
+ * dropped locally, which leaves the undo toast nothing to restore, so it waits
+ * out the toast, plus a margin for the toast appearing a moment after the write.
+ */
+export const UNDO_HOLD_MS = TOAST_VISIBLE_MS + 500;
+
+/** A tombstone the undo button can still bring back. */
+export function heldForUndo(drink: Drink, now: number): boolean {
+  return drink.deleted && now - drink.updatedAt < UNDO_HOLD_MS;
+}
+
+/** Milliseconds until the last held tombstone may be pushed, or `null` if none is held. */
+export function undoHoldRemaining(drinks: readonly Drink[], now: number): number | null {
+  const held = drinks.filter((drink) => heldForUndo(drink, now));
+  if (!held.length) return null;
+  return Math.max(...held.map((drink) => drink.updatedAt + UNDO_HOLD_MS - now));
+}
 
 /**
  * Offline-first replication of the drink log.
@@ -81,6 +100,9 @@ export class DrinkSyncService {
       await this.#pull(client, userId);
       this.#lastSyncedAt.set(Date.now());
       this.#state.set('idle');
+      // The push skipped deletions still open to undo; come back once they are not.
+      const held = undoHoldRemaining(this.#drinks.pending(), Date.now());
+      if (held !== null) this.schedule(held);
     } catch (error) {
       console.warn('Drink sync failed; will retry', error);
       this.#state.set('error');
@@ -88,7 +110,8 @@ export class DrinkSyncService {
   }
 
   async #push(client: SupabaseClient, userId: string): Promise<void> {
-    const pending = this.#drinks.pending();
+    const now = Date.now();
+    const pending = this.#drinks.pending().filter((drink) => !heldForUndo(drink, now));
     if (!pending.length) return;
     const rows = pending.map((drink) => toDrinkRow(drink, userId));
     const { error } = await client.from(TABLES.drinks).upsert(rows, { onConflict: 'id' });

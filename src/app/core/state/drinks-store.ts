@@ -139,13 +139,16 @@ export class DrinksStore {
     await this.#db.removeDrinks(dropped);
   }
 
-  /** Purges tombstones once there is no server that could still want them. */
+  /**
+   * Purges tombstones the server has acknowledged. Pending ones stay: they have not
+   * been pushed yet, and while held for undo the toast still needs the row.
+   */
   async purgeTombstones(): Promise<void> {
     const dropped = this.#all()
-      .filter((drink) => drink.deleted)
+      .filter((drink) => drink.deleted && drink.synced)
       .map((drink) => drink.id);
     if (!dropped.length) return;
-    this.#all.set(this.#all().filter((drink) => !drink.deleted));
+    this.#all.set(this.#all().filter((drink) => !dropped.includes(drink.id)));
     await this.#db.removeDrinks(dropped);
   }
 

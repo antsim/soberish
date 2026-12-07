@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Drink } from '../models/drink.model';
 import { fromDrinkRow, toDrinkRow } from '../supabase/tables';
-import { merge } from './drink-sync.service';
+import { TOAST_VISIBLE_MS } from '../platform/toaster';
+import { UNDO_HOLD_MS, heldForUndo, merge, undoHoldRemaining } from './drink-sync.service';
 
 function row(id: string, updatedAt: number, patch: Partial<Drink> = {}): Drink {
   return {
@@ -58,5 +59,30 @@ describe('drink rows', () => {
   it('reads a row from before the column existed as the neutral state', () => {
     const legacy = { ...toDrinkRow(row('a', 10), 'user'), stomach: null };
     expect(fromDrinkRow(legacy).stomach).toBe('snack');
+  });
+});
+
+describe('undo hold', () => {
+  it('holds a fresh tombstone until the undo toast is gone', () => {
+    const tombstone = row('a', 1_000, { deleted: true, synced: false });
+    expect(heldForUndo(tombstone, 1_000 + TOAST_VISIBLE_MS)).toBe(true);
+    expect(heldForUndo(tombstone, 1_000 + UNDO_HOLD_MS)).toBe(false);
+  });
+
+  it('never holds a live drink', () => {
+    expect(heldForUndo(row('a', 1_000, { synced: false }), 1_000)).toBe(false);
+  });
+
+  it('waits for the youngest held tombstone', () => {
+    const drinks = [
+      row('a', 1_000, { deleted: true, synced: false }),
+      row('b', 3_000, { deleted: true, synced: false }),
+    ];
+    expect(undoHoldRemaining(drinks, 4_000)).toBe(3_000 + UNDO_HOLD_MS - 4_000);
+  });
+
+  it('reports nothing once every hold has run out', () => {
+    const drinks = [row('a', 1_000, { deleted: true, synced: false })];
+    expect(undoHoldRemaining(drinks, 1_000 + UNDO_HOLD_MS)).toBeNull();
   });
 });

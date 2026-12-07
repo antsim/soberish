@@ -7,7 +7,8 @@ export interface Toast {
   readonly action?: { readonly label: string; readonly run: () => void };
 }
 
-const VISIBLE_MS = 4500;
+/** How long a toast, and so its undo button, stays on screen. */
+export const TOAST_VISIBLE_MS = 4500;
 
 /** Transient, non-blocking feedback — including the undo affordance. */
 @Injectable({ providedIn: 'root' })
@@ -19,7 +20,7 @@ export class Toaster {
   show(message: string, tone: Toast['tone'] = 'info', action?: Toast['action']): number {
     const id = this.#nextId++;
     this.#toasts.update((all) => [...all, { id, message, tone, action }]);
-    setTimeout(() => this.dismiss(id), VISIBLE_MS);
+    setTimeout(() => this.dismiss(id), TOAST_VISIBLE_MS);
     return id;
   }
 
